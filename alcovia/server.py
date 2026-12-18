@@ -66,10 +66,15 @@ def make_handler(store: Store):
     return Handler
 
 
+class ToolHTTPServer(ThreadingHTTPServer):
+    # Default TCPServer backlog is 5, which can reset concurrent bursts on macOS.
+    request_queue_size = 64
+
+
 def serve(host: str = "0.0.0.0", port: int | None = None) -> None:
     port = port or int(os.environ.get("PORT", "8000"))
     store = make_store()
-    server = ThreadingHTTPServer((host, port), make_handler(store))
+    server = ToolHTTPServer((host, port), make_handler(store))
     print(f"Alcovia tool layer listening on http://{host}:{port}  (GET /tools, POST /tools/<name>, POST /reset)")
     try:
         server.serve_forever()

@@ -3,11 +3,9 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
-
+from alcovia.server import ToolHTTPServer, make_handler
 import pytest
 
-from alcovia.server import make_handler
 from alcovia.data import Store
 from conftest import DATA, raw
 
@@ -15,10 +13,11 @@ from conftest import DATA, raw
 @pytest.fixture
 def server(tmp_path):
     store = Store(DATA, tmp_path / "actions_log.jsonl")
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(store))
+    httpd = ToolHTTPServer(("127.0.0.1", 0), make_handler(store))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}", store
     httpd.shutdown()
+    httpd.server_close()
 
 
 def http(base, method, path, body=None, raw_body=None):
@@ -106,5 +105,6 @@ def test_concurrent_reschedules_cannot_exceed_the_monthly_limit(server):
     threads = [threading.Thread(target=go, args=(h,)) for h in range(14, 24)]
     [t.start() for t in threads]
     [t.join() for t in threads]
+    assert len(results) == 10
     assert sum(results) == 3
     assert len(store.log_path.read_text().splitlines()) == 3
