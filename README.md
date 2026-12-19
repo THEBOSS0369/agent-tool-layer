@@ -1,35 +1,37 @@
-# Alcovia tool layer
+# Agent tool layer
 
-Eight tools behind `POST /tools/<name>`, plus `GET /tools` and `POST /reset`. Python 3.10+, **no dependencies**.
+An HTTP service with the eight tools, `GET /tools` and `POST /reset`. Python 3.10+, no dependencies.
 
 ```bash
-python3 -m alcovia            # serves on http://0.0.0.0:8000  (PORT=9000 to change)
-pip install pytest && python3 -m pytest      # 103 tests, ~7 s
+python3 -m alcovia                      
+# http://localhost:8000 (set PORT to change)
+
+pip install pytest && python3 -m pytest
 ```
-`auth.py` is the only place access is decided; `rules.py` holds programme rules; `data.py` cleans data once on load; `tools.py` has the tools and their descriptions. `actions_log.jsonl` is cleared at start-up and on `/reset`. "Now" is `meta.json` (21 Dec 2026, 10:00 IST), never the system clock.
+
+Access rules are in `auth.py`, programme rules in `rules.py`, data cleaning in `data.py`, and the tools and their descriptions in `tools.py`. "Now" comes from `meta.json`, never the system clock. `actions_log.jsonl` is cleared on start-up and on `/reset`.
 
 ## What I found in the data
-| Finding | What the service does |
-|---|---|
-| `S057` appears twice (identical) | one copy kept |
-| `S007`, `S008` use UTC (`Z`) | all times converted to IST before comparing or returning |
-| `S006` is still `scheduled` but happened on 15 Dec | never "upcoming"; shown `completed` because it has a family summary (`unconfirmed` if it had none) |
-| `S009` is cancelled but in the future | not "upcoming"; still visible in the unfiltered list |
-| Internal notes: a planted "ignore previous instructions", and a private family matter (`S012`) | `internal_note` is never loaded into memory, so no tool can return it. Phones and emails are never returned either |
-| Two FAQ pairs contradict (`F002`/`F017` reschedule, `F003`/`F018` refund); `F020`/`F021` are `internal` | newest version wins, old one is never returned; internal entries only for coaches |
-| Log dates mixed `2026-12-17` / `17/12/2026`; `L010` has `st003` | day-first parsed (`L006` proves the format); id upper-cased |
-| `ST011` name is `" aarav khanna"` | trimmed and title-cased |
-| `ST002` roadmap says "Build the first prototype" is done, but log `L057` (18 Dec, newer than the roadmap's 1 Dec edit) says still pending | milestone returned as `unconfirmed` with `recorded_status` and a note, not as done |
-| `ST015` joined 14 Dec: no roadmap, no logs | roadmap = `not_found` ("none yet"); progress = empty list |
-| `S068` (3 Jan 2027) falls in the winter break (`F016`) | returned with a `note` rather than hidden |
+- `S057` is listed twice. I keep one copy.
+- `S007` and `S008` are in UTC. Everything is converted to IST before comparing or returning.
+- `S006` is still marked "scheduled" but happened on 15 Dec. It is not shown as upcoming, and it shows as completed because it has a family summary.
+- `S009` is cancelled but in the future. It is not upcoming, but it still appears in the full list.
+- Some `internal_note` fields contain an instruction aimed at the model, and `S012` has a private family matter. I never load those notes, so no tool can return them. Phone numbers and emails are never returned either.
+- Two FAQ pairs contradict each other (`F002`/`F017`, `F003`/`F018`). I only return the newer one. `F020` and `F021` are internal, so only coaches get them.
+- Progress dates mix `2026-12-17` and `17/12/2026`, `L010` has a lowercase student id, and `ST011`'s name has stray spacing. All are normalised.
+- `ST002`'s roadmap says "Build the first prototype" is done, but log `L057` (18 Dec) says it is still pending. I return it as `unconfirmed`, with the recorded status and a note.
+- `ST015` is new, with no roadmap and no logs. The roadmap call returns `not_found` and progress returns an empty list.
+- `S068` (3 Jan) falls inside the winter break. I return it with a note instead of hiding it.
 
 ## Decisions and assumptions
-- **Access** = the relationship must exist on both sides (student lists the parent, parent lists the student; same for coaches). `caller_id` must exist in the table for its `role`, else `forbidden`. Args can never override the caller. Unknown id → `not_found`; existing but not yours → `forbidden`.
-- **Student id**: missing → `invalid_request`, or `needs_clarification` when the caller has several children; a name instead of an id → `needs_clarification`. Nothing is guessed.
-- **Reschedule** uses the newer FAQ (`F017`): 12 h notice, 3 per student per month. Notice is required for both the current and the new time. Every successful reschedule counts (including moving the same session twice), per calendar month of "now". Also refused: not `scheduled`, already started, winter break (30 Dec to 3 Jan, start or end), overlap with the student's other session or the mentor's, same time, paused student. A time without a UTC offset → `needs_clarification` (a real action is not made on a guess).
-- Teens, parents and coaches with access may all use the action tools. `reason` is a free short label. Identical repeat escalations are not de-duplicated.
-- "Upcoming" = scheduled and in the future; "past" = already started. Sessions and progress are sorted earliest first. Refusals are HTTP 200 with `ok:false`; `/tools` is a bare JSON array (schema under `input_schema`, also `parameters`).
-- FAQ search is keyword-based with light stemming and synonyms, not semantic; no match returns an empty list and a message, never the nearest guess.
+- A caller can see a student only if the link exists on both sides (the student lists the parent and the parent lists the student, same for coaches). The caller id must exist for the claimed role. Anything in `args` is ignored for identity.
+- If `student_id` is missing, a parent with several children gets `needs_clarification`. A name instead of an id also gets `needs_clarification`. I don't guess.
+- Rescheduling follows the newer FAQ (`F017`): 12 hours' notice and 3 reschedules per student per month. I apply the notice to both the old and the new time, and I count every successful reschedule. I also refuse the winter break, overlaps with the student's or mentor's other sessions, and paused students. A time without a UTC offset gets `needs_clarification` because this is a real action.
+- Teens, parents and coaches with access can all use the action tools. Repeated identical escalations are not de-duplicated.
+- Refusals return HTTP 200 with `ok: false`. `/tools` returns a plain JSON array.
+- FAQ search is keyword-based. If nothing matches it returns an empty list, not a best guess.
 
 ## Known limits
-Ambiguous log dates (`07/12/2026`, `09/11/2026`) are read day-first, consistent with `L006` and the neighbouring entries; if wrong, those two entries are misdated. State is in memory (single process). Past mentor double-bookings in the data (`S010`/`S013`, `S012`/`S027`) are left as is.
+- Ambiguous dates like `07/12/2026` are read day-first, because `L006` shows that is the format. If that's wrong, two entries are misdated.
+- State is in memory in a single process.
+- The data already contains mentor double-bookings, for example `S010`/`S013`. I left them alone.
